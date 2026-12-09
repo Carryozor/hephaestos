@@ -169,3 +169,34 @@ Describe "Get-DiscoveredGames" {
         $result.Count | Should -Be 0
     }
 }
+
+Describe "Invoke-RegisterScheduledTask" {
+    BeforeAll {
+        # Cmdlets du module ScheduledTasks absents du pwsh Linux : stubs conditionnels
+        # (meme motif que Get-ScheduledTask plus haut), jamais definis sur un vrai Windows.
+        if (-not (Get-Command New-ScheduledTaskSettingsSet -ErrorAction SilentlyContinue)) {
+            function global:New-ScheduledTaskSettingsSet { param($Priority, $ExecutionTimeLimit) }
+        }
+        foreach ($cmd in 'New-ScheduledTaskAction','New-ScheduledTaskTrigger','New-ScheduledTaskPrincipal','Register-ScheduledTask') {
+            if (-not (Get-Command $cmd -ErrorAction SilentlyContinue)) {
+                Set-Item -Path "function:global:$cmd" -Value { param([Parameter(ValueFromRemainingArguments)]$Rest, [Parameter(ValueFromPipeline)]$InputObject) }
+            }
+        }
+    }
+
+    BeforeEach {
+        Mock New-ScheduledTaskAction { "action" }
+        Mock New-ScheduledTaskTrigger { "trigger" }
+        Mock New-ScheduledTaskPrincipal { "principal" }
+        Mock New-ScheduledTaskSettingsSet { "settings" }
+        Mock Register-ScheduledTask {}
+    }
+
+    It "cree la tache sans limite d'execution (defaut Windows = 72h, tue le serveur de jeu -- incident Enshrouded 06/12/2026)" {
+        Invoke-RegisterScheduledTask -TaskName "enshrouded" -Execute "C:\x\enshrouded_server.exe"
+
+        Should -Invoke New-ScheduledTaskSettingsSet -Times 1 -ParameterFilter {
+            $ExecutionTimeLimit -eq [TimeSpan]::Zero -and $Priority -eq 1
+        }
+    }
+}

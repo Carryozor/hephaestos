@@ -233,7 +233,10 @@ function Invoke-RegisterScheduledTask {
     }
     $trigger = New-ScheduledTaskTrigger -AtStartup
     $principal = New-ScheduledTaskPrincipal -UserId "SYSTEM" -LogonType ServiceAccount -RunLevel Highest
-    $settings = New-ScheduledTaskSettingsSet -Priority 1
+    # ExecutionTimeLimit = 0 (illimite) : le defaut Windows (PT72H) fait tuer le serveur
+    # de jeu par le Planificateur 72h pile apres son lancement (incidents Palworld
+    # 08/08/2026, Enshrouded 06/12/2026 -- LastTaskResult 0x41306).
+    $settings = New-ScheduledTaskSettingsSet -Priority 1 -ExecutionTimeLimit ([TimeSpan]::Zero)
 
     Register-ScheduledTask -TaskName $TaskName -Action $action -Trigger $trigger -Principal $principal -Settings $settings | Out-Null
 }
