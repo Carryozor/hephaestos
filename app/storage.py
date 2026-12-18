@@ -18,6 +18,7 @@ ORDER_TYPES = {"update", "restart", "start", "stop", "install_mod", "remove_mod"
                "list_files", "read_file", "write_file", "update_bepinex_mods"}
 ORDER_STATUSES = {"running", "done", "failed"}
 ORDER_TERMINAL_RETENTION_DAYS = 7
+ORDER_CANCELLED_DETAIL = "annule par l'admin"
 ORDER_STALE_HOURS = 24
 # Champs de contenu d'un ordre write_file : ne doivent pas survivre a l'ordre
 # (config jeu en clair, potentiellement des secrets) une fois celui-ci termine.
@@ -228,7 +229,7 @@ class Store:
                         return {**o, "cancel_refused": True}
                     o["status"] = "failed"
                     _strip_order_content(o)
-                    o["detail"] = "annule par l'admin"
+                    o["detail"] = ORDER_CANCELLED_DETAIL
                     self._dump(data)
                     return o
             return None

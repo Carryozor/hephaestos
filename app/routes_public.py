@@ -6,11 +6,15 @@ process tombe sans ordre reste signale.
 from datetime import UTC, datetime, timedelta
 
 from fastapi import APIRouter, HTTPException, Request
-from fastapi.responses import JSONResponse, PlainTextResponse
+from fastapi.responses import JSONResponse
 
-from app.freshness import STATE_STALE_SECONDS
+from app.freshness import STATE_STALE_SECONDS, is_state_fresh
+from app.storage import ORDER_CANCELLED_DETAIL
 
 router = APIRouter(prefix="/api/public")
+
+# Au-dela, un ordre encore "running" ne justifie plus un process absent.
+RESTART_GRACE = timedelta(minutes=60)
 
 
 def is_voluntarily_stopped(snap: dict, name: str) -> bool:
@@ -42,26 +46,56 @@ async def public_health(request: Request, name: str):
     return {"ok": True, "last_seen": state["last_seen"]}
 
 
-@router.get("/update/{name}", response_class=PlainTextResponse)
-async def public_update(request: Request, name: str) -> str:
-    """Etat de mise a jour en texte court, a surveiller par mot-cle "OK:". Toujours 200 :
-    Kuma affiche le debut du corps quand le mot-cle manque, donc l'alerte porte les builds."""
-    store, steam = request.app.state.store, request.app.state.steam
+@router.get("/status/{name}")
+async def public_status(request: Request, name: str) -> dict:
+    """Etat lisible pour un monitor Kuma "json-query" (message contient "OK"). Toujours
+    200 : Kuma affiche alors le message, en vert comme en rouge. Une mise a jour en
+    attente est normale (Hephaestos l'applique seul), seul son echec est une erreur."""
+    store = request.app.state.store
     cfg = (await store.registry.all()).get(name)
     if cfg is None:
         raise HTTPException(404, "serveur inconnu")
     snap = await store.snapshot()
-    if is_voluntarily_stopped(snap, name):
-        return "OK: arret volontaire"
     local = (snap["servers"].get(name) or {}).get("buildid")
-    if not local:
-        return "INCONNU: build local non rapporte"
-    public = await steam.public_buildid(cfg["server_appid"])
-    if not public:
-        return "INCONNU: build public indisponible"
-    if local == public:
-        return f"OK: a_jour (build {local})"
-    return f"MAJ_dispo build {local} -> {public}"
+    public = await request.app.state.steam.public_buildid(cfg["server_appid"])
+    return {"message": _status_message(snap, name, local, public)}
+
+
+def _status_message(snap: dict, name: str, local: str | None, public: str | None) -> str:
+    if is_voluntarily_stopped(snap, name):
+        return "OK - serveur éteint volontairement"
+    state = snap["servers"].get(name)
+    if state is None:
+        return "ERREUR - aucun état rapporté par l'agent"
+    if not is_state_fresh(state, STATE_STALE_SECONDS):
+        return "ERREUR - agent Windows muet"
+    orders = [o for o in snap["orders"] if o["server"] == name]
+    if not state.get("process_up") and _is_restarting(orders):
+        return "OK - redémarrage ou mise à jour en cours"
+    outdated = bool(local and public and local != public)
+    if outdated and _last_update_failed(orders):
+        return f"ERREUR - mise à jour échouée ({local} -> {public})"
+    if not state.get("process_up"):
+        return "ERREUR - serveur tombé"
+    if outdated:
+        return f"OK - en ligne, mise à jour en attente ({local} -> {public})"
+    up_to_date = ", à jour" if local and local == public else ""
+    return f"OK - en ligne{up_to_date} (build {local or 'inconnu'})"
+
+
+def _is_restarting(orders: list[dict]) -> bool:
+    """Un ordre qui coupe le process tourne, et pas depuis trop longtemps (agent bloque)."""
+    cutoff = datetime.now(UTC) - RESTART_GRACE
+    return any(o["status"] == "running" and o["type"] in ("update", "restart")
+               and datetime.fromisoformat(o["created"]) > cutoff for o in orders)
+
+
+def _last_update_failed(orders: list[dict]) -> bool:
+    finished = [o for o in orders if o["type"] == "update" and o["status"] in ("done", "failed")
+                and o.get("detail") != ORDER_CANCELLED_DETAIL]
+    if not finished:
+        return False
+    return max(finished, key=lambda o: o["created"])["status"] == "failed"
 
 
 def _unhealthy(reason: str) -> JSONResponse:

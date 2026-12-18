@@ -1,4 +1,4 @@
-"""Sondes publiques lues par Uptime Kuma : /api/public/health et /api/public/update.
+"""Sondes publiques lues par Uptime Kuma : /api/public/health et /api/public/status.
 Regle commune : un jeu eteint VOLONTAIREMENT (ordre stop abouti) n'est pas une panne ;
 un process tombe tout seul en est une."""
 import json
@@ -9,12 +9,13 @@ import pytest
 from fastapi.testclient import TestClient
 
 from app.main import create_app
+from app.storage import ORDER_CANCELLED_DETAIL
 from tests.test_sanity import activate_all_servers, make_app, make_settings
 
 PUBLIC_BUILD = "24088465"  # cf. STEAM_JSON (tests/test_sanity.py)
 AGENT = {"Authorization": "Bearer agent-t"}
 HEALTH = "/api/public/health/palworld"
-UPDATE = "/api/public/update/palworld"
+STATUS = "/api/public/status/palworld"
 
 
 @pytest.fixture
@@ -80,53 +81,97 @@ def test_health_stop_then_start_orders_toggle_the_rule(tmp_path):
         assert client.get(HEALTH).status_code == expected
 
 
-# --- mise a jour ---
+# --- etat unique affiche par Kuma ---
 
-def test_update_up_to_date(client):
-    _report(client, process_up=True)
-    r = client.get(UPDATE)
+def _message(client):
+    r = client.get(STATUS)
     assert r.status_code == 200
-    assert r.headers["content-type"].startswith("text/plain")
-    assert r.text == f"OK: a_jour (build {PUBLIC_BUILD})"
+    return r.json()["message"]
 
 
-def test_update_available_has_no_ok_marker(client, tmp_path):
-    _report(client, process_up=True, buildid="1")
-    _set_desired(tmp_path, "running")
-    r = client.get(UPDATE)
-    assert r.text == f"MAJ_dispo build 1 -> {PUBLIC_BUILD}"
-    assert "OK:" not in r.text
+def _add_order(tmp_path, status, kind="update", minutes_ago=5, detail=None):
+    created = (datetime.now(UTC) - timedelta(minutes=minutes_ago)).isoformat()
+    order = {"id": f"{kind}-{status}-{minutes_ago}", "server": "palworld", "type": kind,
+             "status": status, "created": created, "detail": detail}
+    _edit_state(tmp_path, lambda d: d["orders"].append(order))
 
 
-def test_update_available_is_silent_when_stopped_voluntarily(client, tmp_path):
+def test_status_says_stopped_voluntarily(client, tmp_path):
     _report(client, process_up=False, buildid="1")
     _set_desired(tmp_path, "stopped")
-    assert client.get(UPDATE).text == "OK: arret volontaire"
+    assert _message(client) == "OK - serveur éteint volontairement"
 
 
-def test_update_available_still_reported_when_crashed(client, tmp_path):
-    _report(client, process_up=False, buildid="1")
-    _set_desired(tmp_path, "running")
-    assert client.get(UPDATE).text.startswith("MAJ_dispo")
+def test_status_online_up_to_date(client):
+    _report(client, process_up=True)
+    assert _message(client) == f"OK - en ligne, à jour (build {PUBLIC_BUILD})"
 
 
-def test_update_available_reported_if_running_despite_stop(client, tmp_path):
-    """Jeu relance a la main sous Windows : il tourne, donc il est de nouveau surveille."""
+def test_status_pending_update_is_not_an_error(client):
     _report(client, process_up=True, buildid="1")
-    _set_desired(tmp_path, "stopped")
-    assert client.get(UPDATE).text.startswith("MAJ_dispo")
+    assert _message(client) == f"OK - en ligne, mise à jour en attente (1 -> {PUBLIC_BUILD})"
 
 
-def test_update_unknown_without_state(client):
-    assert client.get(UPDATE).text == "INCONNU: build local non rapporte"
+def test_status_crashed(client, tmp_path):
+    _report(client, process_up=False)
+    _set_desired(tmp_path, "running")
+    assert _message(client) == "ERREUR - serveur tombé"
 
 
-def test_update_unknown_when_steam_unreachable(tmp_path):
+def test_status_failed_update_is_an_error(client, tmp_path):
+    _report(client, process_up=True, buildid="1")
+    _add_order(tmp_path, "failed")
+    assert _message(client) == f"ERREUR - mise à jour échouée (1 -> {PUBLIC_BUILD})"
+
+
+def test_status_failed_update_forgotten_once_up_to_date(client, tmp_path):
+    _report(client, process_up=True)
+    _add_order(tmp_path, "failed")
+    assert _message(client).startswith("OK - ")
+
+
+def test_status_last_update_order_wins(client, tmp_path):
+    _report(client, process_up=True, buildid="1")
+    _add_order(tmp_path, "failed", minutes_ago=90)
+    _add_order(tmp_path, "done", minutes_ago=10)
+    assert _message(client).startswith("OK - ")
+
+
+def test_status_cancelled_update_is_not_a_failure(client, tmp_path):
+    _report(client, process_up=True, buildid="1")
+    _add_order(tmp_path, "failed", detail=ORDER_CANCELLED_DETAIL)
+    assert _message(client).startswith("OK - ")
+
+
+@pytest.mark.parametrize("kind", ["update", "restart"])
+def test_status_process_down_during_running_order(client, tmp_path, kind):
+    _report(client, process_up=False)
+    _add_order(tmp_path, "running", kind=kind)
+    assert _message(client) == "OK - redémarrage ou mise à jour en cours"
+
+
+def test_status_stuck_order_does_not_hide_a_crash(client, tmp_path):
+    _report(client, process_up=False)
+    _add_order(tmp_path, "running", minutes_ago=61)
+    assert _message(client) == "ERREUR - serveur tombé"
+
+
+def test_status_silent_agent(client, tmp_path):
+    _report(client, process_up=True)
+    _age_state(tmp_path, 11)
+    assert _message(client) == "ERREUR - agent Windows muet"
+
+
+def test_status_without_report(client):
+    assert _message(client) == "ERREUR - aucun état rapporté par l'agent"
+
+
+def test_status_when_steam_unreachable(tmp_path):
     http = httpx.AsyncClient(transport=httpx.MockTransport(lambda _: httpx.Response(500)))
     client = TestClient(activate_all_servers(create_app(make_settings(tmp_path), http_client=http)))
     _report(client, process_up=True)
-    assert client.get(UPDATE).text == "INCONNU: build public indisponible"
+    assert _message(client) == f"OK - en ligne (build {PUBLIC_BUILD})"
 
 
-def test_update_unknown_server_404(client):
-    assert client.get("/api/public/update/doom").status_code == 404
+def test_status_unknown_server_404(client):
+    assert client.get("/api/public/status/doom").status_code == 404

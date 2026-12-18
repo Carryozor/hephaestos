@@ -4,6 +4,7 @@ from pathlib import Path
 
 import uvicorn
 
+from app import kuma
 from app.config import Settings
 from app.main import create_app
 
@@ -36,9 +37,15 @@ def load_settings() -> Settings:
         except json.JSONDecodeError as e:
             raise SystemExit(f"bepinex-mods.json invalide ({bepinex_file}): {e}") from e
 
+    try:
+        kuma_settings = kuma.settings_from_env(os.environ)
+    except ValueError as e:
+        raise SystemExit(f"configuration Kuma invalide: {e}") from e
+
     return Settings(agent_token=agent_token, data_dir=data_dir, servers=servers,
                     bepinex_mods=bepinex_mods, steam_api_key=steam_api_key,
-                    alert_webhook=os.environ.get("HEPHAESTOS_ALERT_WEBHOOK"))
+                    alert_webhook=os.environ.get("HEPHAESTOS_ALERT_WEBHOOK"),
+                    kuma=kuma_settings)
 
 
 if __name__ == "__main__":

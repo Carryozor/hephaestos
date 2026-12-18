@@ -3,4 +3,6 @@
 bcrypt==5.0.0
 fastapi==0.139.0
 httpx==0.28.1
+aiohttp==3.14.5  # transport websocket de python-socketio
+python-socketio==5.20.0  # liaison Uptime Kuma
 uvicorn[standard]==0.51.0

@@ -5,6 +5,7 @@ from typing import Annotated, Literal
 from fastapi import APIRouter, Depends, HTTPException, Request
 from pydantic import BaseModel, BeforeValidator, ConfigDict, Field, StringConstraints
 
+from app import kuma
 from app.auth import require_agent
 from app.bepinex import refresh_all_bepinex_versions
 from app.crash_recovery import auto_enqueue_crash_restarts
@@ -134,6 +135,7 @@ async def get_orders(request: Request, wait: int = 0):
     await auto_enqueue_game_updates(request)
     await auto_enqueue_crash_restarts(request)
     await refresh_all_bepinex_versions(request)
+    kuma.schedule_sync(request.app)
     store = request.app.state.store
     orders = await store.pending_orders()  # groom : peut expirer des ordres > 24h
 
