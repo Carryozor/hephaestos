@@ -1,10 +1,9 @@
 import logging
 import time
-from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
 import httpx
-from fastapi import FastAPI, HTTPException, Request
+from fastapi import FastAPI, Request
 from fastapi.responses import FileResponse, JSONResponse
 from fastapi.staticfiles import StaticFiles
 
@@ -17,11 +16,11 @@ from app import (
     routes_bepinex,
     routes_deploy,
     routes_files,
+    routes_public,
     routes_setup,
     routes_users,
 )
 from app.config import Settings
-from app.freshness import STATE_STALE_SECONDS
 from app.steam import SteamBuildIds
 from app.storage import Store
 
@@ -30,9 +29,6 @@ logger = logging.getLogger(__name__)
 STATIC_DIR = Path(__file__).parent / "static"
 HEALTH_SUCCESS_TTL_SECONDS = 5.0
 HEALTH_FAILURE_TTL_SECONDS = 1.0
-
-# Seuil de peremption : constante unique dans app/freshness.py (partagee avec /metrics).
-HEALTH_STALE_SECONDS = STATE_STALE_SECONDS
 
 SECURITY_HEADERS = {
     "X-Content-Type-Options": "nosniff",
@@ -68,6 +64,7 @@ def create_app(settings: Settings, http_client: httpx.AsyncClient | None = None)
     app.include_router(routes_auth.router)
     app.include_router(routes_users.router)
     app.include_router(routes_setup.router)
+    app.include_router(routes_public.router)
     app.include_router(metrics.router)
     app.mount("/static", StaticFiles(directory=STATIC_DIR), name="static")
 
@@ -96,25 +93,6 @@ def create_app(settings: Settings, http_client: httpx.AsyncClient | None = None)
     @app.get("/api/version")
     async def version():
         return {"version": __version__}
-
-    @app.get("/api/public/health/{name}")
-    async def public_health(name: str):
-        """Sonde Kuma par serveur, sans auth (le port n'est expose que sur le tailnet).
-        Reflete l'etat rapporte par l'agent : 200 seulement si le process est up ET
-        que le rapport est frais -- un last_seen perime rend le 200 mensonger."""
-        if name not in await app.state.store.registry.all():
-            raise HTTPException(404, "serveur inconnu")
-        snap = await app.state.store.snapshot()
-        state = snap["servers"].get(name)
-        if state is None:
-            return JSONResponse({"ok": False, "reason": "aucun etat rapporte par l'agent"}, status_code=503)
-        last_seen = datetime.fromisoformat(state["last_seen"])
-        if datetime.now(UTC) - last_seen > timedelta(seconds=HEALTH_STALE_SECONDS):
-            return JSONResponse({"ok": False, "reason": f"etat agent stale (last_seen {state['last_seen']})"},
-                                status_code=503)
-        if not state.get("process_up"):
-            return JSONResponse({"ok": False, "reason": "process serveur down"}, status_code=503)
-        return {"ok": True, "last_seen": state["last_seen"]}
 
     @app.get("/")
     async def index():

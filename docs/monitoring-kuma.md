@@ -9,16 +9,19 @@ Sans authentification (destinées à une sonde interne, à garder sur le réseau
 | Endpoint | Signification |
 |---|---|
 | `GET /api/health` | Le backend est vivant (`{"ok": true}`). |
-| `GET /api/public/health/{serveur}` | `200` si le serveur est **up ET** l'état rapporté par l'agent est frais ; `503` sinon (down, ou agent muet depuis > 10 min). |
+| `GET /api/public/health/{serveur}` | `200` si le serveur est **up ET** l'état rapporté par l'agent est frais, **ou s'il a été éteint volontairement** depuis Hephaestos ; `503` sinon (crash, ou agent muet depuis > 10 min). |
+| `GET /api/public/update/{serveur}` | Texte : `OK: a_jour (build X)`, `OK: arret volontaire`, `MAJ_dispo build X -> Y` ou `INCONNU: …`. Toujours `200` : monitor **Mot-clé** sur `OK:`. |
 
 Dans Uptime Kuma, créez un monitor **HTTP(s)** par serveur pointant sur `/api/public/health/<nom>`. Un `503` = serveur à relancer **ou** agent en panne — dans les deux cas, une alerte est justifiée.
+
+Un arrêt volontaire = ordre « stop » abouti dans Hephaestos. Un jeu arrêté directement sous Windows reste vu comme une panne ; un jeu éteint depuis Hephaestos puis relancé à la main sous Windows n'est surveillé que tant qu'il tourne (son crash serait pris pour l'arrêt volontaire) : relancez-le depuis Hephaestos. Tant qu'un jeu est éteint volontairement, un agent muet n'est visible que par le push « vie de l'agent » ci-dessous.
 
 ## 2. Push (dead-man / indicateurs poussés par l'agent)
 
 L'agent peut pousser des heartbeats vers des monitors **Push** Uptime Kuma :
 
 - **Vie de l'agent** : un push régulier ; l'absence de heartbeat = agent mort.
-- **Mise à jour disponible** (par jeu) : `up` = à jour, `down` + message = mise à jour dispo.
+- **Mise à jour disponible** (par jeu) : `up` = à jour, `down` + message = mise à jour dispo. Ce push ignore l'arrêt volontaire : préférez `/api/public/update/{serveur}` et laissez `kuma_maj_push` vide.
 
 Format d'URL de push :
 
