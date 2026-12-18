@@ -633,9 +633,32 @@ def test_agent_poll_auto_enqueues_game_update_when_outdated_and_empty(tmp_path):
     assert data["game_auto"]["palworld"]  # cooldown pose
 
 
-def test_game_auto_update_skipped_if_player_joins_during_steam_lookup(tmp_path):
-    # TOCTOU : players==0 est lu AVANT steam.public_buildid() (appel reseau). Un
-    # joueur qui rejoint PENDANT cet appel ne doit pas laisser passer l'ordre auto.
+def _set_desired_state(tmp_path, value):
+    import json
+    data = json.loads((tmp_path / "state.json").read_text())
+    data["servers_desired_state"] = {"palworld": value}
+    (tmp_path / "state.json").write_text(json.dumps(data))
+
+
+def test_no_auto_game_update_when_voluntarily_stopped(tmp_path):
+    # un update finit par un demarrage : il rallumerait un jeu eteint par l'utilisateur
+    # (Windrose eteint rapporte players=0, pas None)
+    c = make_client(tmp_path)
+    _write_game_state(tmp_path, buildid="100", players=0, process_up=False)
+    _set_desired_state(tmp_path, "stopped")
+    assert _pending(c) == []
+
+
+def test_auto_game_update_when_restarted_by_hand_after_stop(tmp_path):
+    c = make_client(tmp_path)
+    _write_game_state(tmp_path, buildid="100", players=0, process_up=True)
+    _set_desired_state(tmp_path, "stopped")
+    assert [t for t, _ in _pending(c)] == ["update"]
+
+
+def _poll_with_change_during_steam_lookup(tmp_path, change):
+    """Poll agent sur un jeu vide a mettre a jour ; `change(data)` modifie state.json
+    PENDANT l'appel reseau steam.public_buildid(). Retourne les ordres servis."""
     import asyncio
     import json
 
@@ -648,7 +671,7 @@ def test_game_auto_update_skipped_if_player_joins_during_steam_lookup(tmp_path):
 
     def handler(request):
         data = json.loads((tmp_path / "state.json").read_text())
-        data["servers"]["palworld"]["players"] = 1
+        change(data)
         (tmp_path / "state.json").write_text(json.dumps(data))
         return httpx.Response(200, json={"data": {"2394010": {
             "depots": {"branches": {"public": {"buildid": "24088465"}}}}}})
@@ -659,16 +682,30 @@ def test_game_auto_update_skipped_if_player_joins_during_steam_lookup(tmp_path):
     app = activate_all_servers(create_app(settings, http_client=http_client))
     password_hash = bcrypt.hashpw(b"testpass123", bcrypt.gensalt()).decode()
     asyncio.run(app.state.store.create_user("tester", password_hash))
-    c = TestClient(app)
-    c.post("/api/login", json={"username": "tester", "password": "testpass123"})
+    _write_game_state(tmp_path, buildid="100", players=0)
+    orders = TestClient(app).get("/api/agent/orders",
+                                 headers={"Authorization": "Bearer agent-t"}).json()["orders"]
+    return [o["type"] for o in orders]
 
-    data = json.loads((tmp_path / "state.json").read_text())
-    data["servers"] = {"palworld": {"buildid": "100", "process_up": True, "players": 0,
-                                    "last_seen": "2026-07-17T00:00:00+00:00"}}
-    (tmp_path / "state.json").write_text(json.dumps(data))
 
-    orders = c.get("/api/agent/orders", headers={"Authorization": "Bearer agent-t"}).json()["orders"]
-    assert orders == []
+def test_game_auto_update_created_when_nothing_changes_during_steam_lookup(tmp_path):
+    # temoin : sans lui, les deux tests suivants passeraient aussi si rien n'etait jamais cree
+    assert _poll_with_change_during_steam_lookup(tmp_path, lambda data: None) == ["update"]
+
+
+def test_game_auto_update_skipped_if_player_joins_during_steam_lookup(tmp_path):
+    def join(data):
+        data["servers"]["palworld"]["players"] = 1
+    assert _poll_with_change_during_steam_lookup(tmp_path, join) == []
+
+
+def test_game_auto_update_skipped_if_stop_requested_during_steam_lookup(tmp_path):
+    # l'arret n'est "voulu" qu'une fois l'ordre abouti : un stop encore en file doit suffire,
+    # sinon l'update execute derriere rallumerait le jeu
+    def stop(data):
+        data["orders"].append({"id": "s1", "server": "palworld", "type": "stop", "status": "pending",
+                               "created": datetime.now(UTC).isoformat(), "detail": None, "author": "tester"})
+    assert _poll_with_change_during_steam_lookup(tmp_path, stop) == ["stop"]
 
 
 def test_agent_poll_no_game_auto_update_when_up_to_date(tmp_path):

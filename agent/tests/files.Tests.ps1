@@ -1,6 +1,6 @@
 # Tests des ordres d'edition de fichiers (Lot 3 v2) : list_files / read_file / write_file.
 BeforeAll {
-    . (Join-Path $PSScriptRoot ".." "hephaestos-lib.ps1")
+    . (Join-Path (Join-Path $PSScriptRoot "..") "hephaestos-lib.ps1")
 
     function New-ConfigTree {
         param([string]$Root)

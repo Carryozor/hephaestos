@@ -1217,7 +1217,8 @@ function Get-ProcessMetrics {
         return [pscustomobject]@{ CpuPercent = $null; MemMb = $null }
     }
 
-    $memMb = [math]::Round($proc.WorkingSet64 / 1MB, 1)
+    # Somme : Windrose peut avoir deux instances du meme process (cf. Stop-GameServer).
+    $memMb = [math]::Round(($proc | Measure-Object -Property WorkingSet64 -Sum).Sum / 1MB, 1)
 
     $cpuPercent = $null
     try {

@@ -8,21 +8,13 @@ from datetime import UTC, datetime, timedelta
 from fastapi import APIRouter, HTTPException, Request
 from fastapi.responses import JSONResponse
 
-from app.freshness import STATE_STALE_SECONDS, is_state_fresh
+from app.freshness import STATE_STALE_SECONDS, is_state_fresh, is_voluntarily_stopped
 from app.storage import ORDER_CANCELLED_DETAIL
 
 router = APIRouter(prefix="/api/public")
 
 # Au-dela, un ordre encore "running" ne justifie plus un process absent.
 RESTART_GRACE = timedelta(minutes=60)
-
-
-def is_voluntarily_stopped(snap: dict, name: str) -> bool:
-    """Vrai si le dernier ordre abouti est un arret ET que le process ne tourne pas : un
-    jeu relance a la main sur l'hote Windows est de nouveau surveille."""
-    state = snap["servers"].get(name) or {}
-    desired = snap.get("servers_desired_state", {}).get(name)
-    return desired == "stopped" and not state.get("process_up")
 
 
 @router.get("/health/{name}")

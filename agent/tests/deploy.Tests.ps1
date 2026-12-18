@@ -2,7 +2,7 @@
 # Conteneur Linux : TOUJOURS construire les chemins attendus via Join-Path,
 # jamais de "\" en dur dans les assertions.
 BeforeAll {
-    . (Join-Path $PSScriptRoot ".." "hephaestos-lib.ps1")
+    . (Join-Path (Join-Path $PSScriptRoot "..") "hephaestos-lib.ps1")
 
     function New-FileWithSize {
         param([string]$Path, [int]$Bytes)

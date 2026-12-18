@@ -272,7 +272,11 @@ Describe "Journal d'idempotence -- primitives (P2)" {
     It "ecriture atomique : ecrit un .tmp puis Move-Item vers la destination, aucun .tmp restant" {
         # Le Move-Item reel ne se re-appelle pas proprement depuis un Mock (@PSBoundParameters) :
         # le deplacement est refait en .NET, l'important etant d'observer l'appel.
-        Mock Move-Item { [System.IO.File]::Move($LiteralPath[0], $Destination, $true) }
+        Mock Move-Item {
+            # Copy + Delete : File.Move avec ecrasement n'existe pas dans .NET Framework (PS 5.1)
+            [System.IO.File]::Copy($LiteralPath[0], $Destination, $true)
+            [System.IO.File]::Delete($LiteralPath[0])
+        }
         Set-HephJournalEntry -Path $script:jp -Id "o1" -Type "update" -State "started"
         Should -Invoke Move-Item -Times 1 -Exactly -ParameterFilter {
             $LiteralPath -like "*.tmp*" -and $Destination -eq $script:jp
@@ -369,7 +373,7 @@ Describe "Invoke-HephAgentCycle -- journal d'idempotence (P2)" {
         Invoke-JCycle
 
         Should -Invoke Update-GameServer -Times 0 -Exactly
-        $posts = Get-OrderPosts -Id "j3"
+        $posts = @(Get-OrderPosts -Id "j3")
         $posts.Count | Should -Be 1
         $posts[0].Body.status | Should -Be "done"
         $posts[0].Body.detail | Should -Be "mise a jour reussie : 100 -> 101"
@@ -383,7 +387,7 @@ Describe "Invoke-HephAgentCycle -- journal d'idempotence (P2)" {
         Invoke-JCycle
 
         Should -Invoke Restart-GameServer -Times 0 -Exactly
-        $posts = Get-OrderPosts -Id "j4"
+        $posts = @(Get-OrderPosts -Id "j4")
         $posts[0].Body.status | Should -Be "failed"
         $posts[0].Body.detail | Should -Be "boom"
     }
@@ -406,7 +410,7 @@ Describe "Invoke-HephAgentCycle -- journal d'idempotence (P2)" {
         Invoke-JCycle
 
         Should -Invoke Update-GameServer -Times 1 -Exactly
-        $posts = Get-OrderPosts -Id "j5"
+        $posts = @(Get-OrderPosts -Id "j5")
         $posts.Count | Should -Be 1
         $posts[0].Body.status | Should -Be "done"
         $posts[0].Body.detail | Should -Be "ok-j5"
@@ -429,7 +433,7 @@ Describe "Invoke-HephAgentCycle -- journal d'idempotence (P2)" {
         Should -Invoke Restart-GameServer -Times 0 -Exactly
         Should -Invoke Stop-GameServer -Times 0 -Exactly
         Should -Invoke Restore-GameSave -Times 0 -Exactly
-        $posts = Get-OrderPosts -Id "j6"
+        $posts = @(Get-OrderPosts -Id "j6")
         $posts.Count | Should -Be 1
         $posts[0].Body.status | Should -Be "failed"
         $posts[0].Body.detail | Should -Match "interrompu, non rejoue"
@@ -524,7 +528,7 @@ Describe "Invoke-HephAgentCycle -- journal d'idempotence (P2)" {
         Invoke-JCycle
 
         Should -Invoke Invoke-InstallGame -Times 0 -Exactly
-        $posts = Get-OrderPosts -Id "j11"
+        $posts = @(Get-OrderPosts -Id "j11")
         $posts[0].Body.status | Should -Be "done"
         $posts[0].Body.detail | Should -Be "installe"
     }

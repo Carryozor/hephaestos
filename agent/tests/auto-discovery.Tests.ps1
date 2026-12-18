@@ -177,11 +177,18 @@ Describe "Invoke-RegisterScheduledTask" {
         if (-not (Get-Command New-ScheduledTaskSettingsSet -ErrorAction SilentlyContinue)) {
             function global:New-ScheduledTaskSettingsSet { param($Priority, $ExecutionTimeLimit) }
         }
-        foreach ($cmd in 'New-ScheduledTaskAction','New-ScheduledTaskTrigger','New-ScheduledTaskPrincipal','Register-ScheduledTask') {
+        foreach ($cmd in 'New-ScheduledTaskAction','New-ScheduledTaskTrigger','New-ScheduledTaskPrincipal') {
             if (-not (Get-Command $cmd -ErrorAction SilentlyContinue)) {
                 Set-Item -Path "function:global:$cmd" -Value { param([Parameter(ValueFromRemainingArguments)]$Rest, [Parameter(ValueFromPipeline)]$InputObject) }
             }
         }
+        # Toujours remplace, meme sous Windows : le vrai cmdlet refuse les valeurs factices
+        # des mocks ci-dessous, et un test ne doit jamais pouvoir creer une tache.
+        function global:Register-ScheduledTask { param($TaskName, $Action, $Trigger, $Principal, $Settings) }
+    }
+
+    AfterAll {
+        Remove-Item function:global:Register-ScheduledTask -ErrorAction SilentlyContinue
     }
 
     BeforeEach {

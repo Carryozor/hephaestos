@@ -10,7 +10,7 @@ from datetime import UTC, datetime, timedelta
 
 from fastapi import Request
 
-from app.freshness import is_state_fresh
+from app.freshness import is_state_fresh, is_voluntarily_stopped
 
 logger = logging.getLogger(__name__)
 
@@ -35,6 +35,8 @@ async def auto_enqueue_game_updates(request: Request) -> None:
             state = snap["servers"].get(name) or {}
             if not is_state_fresh(state):
                 continue  # players==0 lu dans un rapport perime ne prouve rien
+            if is_voluntarily_stopped(snap, name):
+                continue  # l'ordre update se termine par un demarrage du jeu
             local = state.get("buildid")
             if not local:
                 continue
@@ -59,8 +61,12 @@ async def auto_enqueue_game_updates(request: Request) -> None:
             # ordre "update" pourrait etre cree alors qu'un joueur vient de rejoindre.
             fresh = await store.snapshot()
             fresh_state = fresh["servers"].get(name) or {}
-            if fresh_state.get("players") != 0 or not is_state_fresh(fresh_state):
+            if (fresh_state.get("players") != 0 or not is_state_fresh(fresh_state)
+                    or is_voluntarily_stopped(fresh, name)):
                 continue
+            if any(o["server"] == name and o["status"] in ("pending", "running")
+                   for o in fresh["orders"]):
+                continue  # ex. stop demande pendant l'appel Steam : l'update rallumerait
             await store.add_order(name, "update", author="auto")
             await store.set_game_auto_marker(name)
             logger.info("auto-update jeu %s : ordre update cree (build %s -> %s)",

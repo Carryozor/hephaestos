@@ -33,3 +33,11 @@ def is_state_fresh(state: dict | None, max_seconds: int = STATE_FRESH_SECONDS) -
     last_seen absent/illisible = non frais."""
     age = state_age(state)
     return age is not None and age <= timedelta(seconds=max_seconds)
+
+
+def is_voluntarily_stopped(snap: dict, name: str) -> bool:
+    """Vrai si le dernier ordre abouti est un arret ET que le process ne tourne pas : un
+    jeu relance a la main sur l'hote Windows est de nouveau surveille."""
+    state = snap["servers"].get(name) or {}
+    desired = snap.get("servers_desired_state", {}).get(name)
+    return desired == "stopped" and not state.get("process_up")

@@ -57,6 +57,16 @@ Describe "Get-ProcessMetrics" {
         $result.MemMb | Should -BeGreaterThan 0
     }
 
+    It "deux instances du meme process : additionne leur RAM au lieu de lever une exception" {
+        Mock Get-Process { @([pscustomobject]@{ WorkingSet64 = 100MB }, [pscustomobject]@{ WorkingSet64 = 50MB }) }
+        Mock Get-CimInstance { throw "CIM indisponible" }
+
+        $result = Get-ProcessMetrics -ProcessName "doublon"
+
+        $result.MemMb | Should -Be 150
+        $result.CpuPercent | Should -Be $null
+    }
+
     It "normalise le CPU par le nombre de coeurs logiques (156% brut sur 6 coeurs -> 26%)" {
         Mock Get-CimInstance {
             [pscustomobject]@{ PercentProcessorTime = 156 }

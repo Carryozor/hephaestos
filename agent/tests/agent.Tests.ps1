@@ -79,7 +79,7 @@ Describe "Invoke-HephAgentCycle -- ordres" {
 
         Invoke-HephAgentCycle -Cfg $script:cfg -Now (Get-Date "2026-07-13 12:00") -LogPath (Join-Path $TestDrive "agent.log")
 
-        $orderCalls = $script:calls | Where-Object { $_.Path -eq "/api/agent/orders/o1" }
+        $orderCalls = @($script:calls | Where-Object { $_.Path -eq "/api/agent/orders/o1" })
         $orderCalls.Count | Should -Be 2
         $orderCalls[0].Body.status | Should -Be "running"
         $orderCalls[1].Body.status | Should -Be "done"
@@ -92,7 +92,7 @@ Describe "Invoke-HephAgentCycle -- ordres" {
 
         Invoke-HephAgentCycle -Cfg $script:cfg -Now (Get-Date "2026-07-13 12:00") -LogPath (Join-Path $TestDrive "agent.log")
 
-        $orderCalls = $script:calls | Where-Object { $_.Path -eq "/api/agent/orders/o2" }
+        $orderCalls = @($script:calls | Where-Object { $_.Path -eq "/api/agent/orders/o2" })
         $orderCalls[0].Body.status | Should -Be "running"
         $orderCalls[1].Body.status | Should -Be "failed"
         $orderCalls[1].Body.detail | Should -Be "steamcmd a echoue"
@@ -104,7 +104,7 @@ Describe "Invoke-HephAgentCycle -- ordres" {
 
         { Invoke-HephAgentCycle -Cfg $script:cfg -Now (Get-Date "2026-07-13 12:00") -LogPath (Join-Path $TestDrive "agent.log") } | Should -Not -Throw
 
-        $orderCalls = $script:calls | Where-Object { $_.Path -eq "/api/agent/orders/o3" }
+        $orderCalls = @($script:calls | Where-Object { $_.Path -eq "/api/agent/orders/o3" })
         $orderCalls[1].Body.status | Should -Be "failed"
         $orderCalls[1].Body.detail | Should -Match "boom inattendu"
     }
@@ -118,7 +118,7 @@ Describe "Invoke-HephAgentCycle -- ordres" {
 
         Should -Invoke Restart-GameServer -Times 1
         Should -Invoke Update-GameServer -Times 0
-        $orderCalls = $script:calls | Where-Object { $_.Path -eq "/api/agent/orders/o4" }
+        $orderCalls = @($script:calls | Where-Object { $_.Path -eq "/api/agent/orders/o4" })
         $orderCalls[1].Body.status | Should -Be "done"
     }
 
@@ -131,7 +131,7 @@ Describe "Invoke-HephAgentCycle -- ordres" {
 
         Should -Invoke Start-GameServer -Times 1 -ParameterFilter { $ServerCfg.name -eq "palworld" }
         Should -Invoke Update-GameServer -Times 0
-        $orderCalls = $script:calls | Where-Object { $_.Path -eq "/api/agent/orders/o7" }
+        $orderCalls = @($script:calls | Where-Object { $_.Path -eq "/api/agent/orders/o7" })
         $orderCalls[1].Body.status | Should -Be "done"
     }
 
@@ -144,7 +144,7 @@ Describe "Invoke-HephAgentCycle -- ordres" {
 
         Should -Invoke Stop-GameServer -Times 1 -ParameterFilter { $Cfg -eq $script:cfg -and $ServerCfg.name -eq "palworld" }
         Should -Invoke Update-GameServer -Times 0
-        $orderCalls = $script:calls | Where-Object { $_.Path -eq "/api/agent/orders/o8" }
+        $orderCalls = @($script:calls | Where-Object { $_.Path -eq "/api/agent/orders/o8" })
         $orderCalls[1].Body.status | Should -Be "done"
     }
 
@@ -356,7 +356,7 @@ Describe "Invoke-HephAgentCycle -- etat + kuma" {
         Invoke-HephAgentCycle -Cfg $script:cfg -Now (Get-Date "2026-07-13 12:00") -LogPath (Join-Path $TestDrive "agent.log")
 
         $stateCall = $script:apiCalls | Where-Object { $_.Path -eq "/api/agent/state" }
-        $stateCall.Count | Should -Be 1
+        @($stateCall).Count | Should -Be 1
         $srv = $stateCall.Body.servers.palworld
         $srv.buildid | Should -Be "100"
         $srv.process_up | Should -Be $true
@@ -419,7 +419,7 @@ Describe "Invoke-HephAgentCycle -- etat + kuma" {
         { Invoke-HephAgentCycle -Cfg $script:cfg -Now (Get-Date "2026-07-13 12:00") -LogPath (Join-Path $TestDrive "agent.log") } | Should -Not -Throw
 
         $stateCall = $script:apiCalls | Where-Object { $_.Path -eq "/api/agent/state" }
-        $stateCall.Count | Should -Be 1
+        @($stateCall).Count | Should -Be 1
         $stateCall.Body.servers.palworld.buildid | Should -Be $null
     }
 
@@ -619,7 +619,7 @@ Describe "Invoke-HephAgentCycle -- comptage joueurs Windrose" {
         { Invoke-HephAgentCycle -Cfg $cfg -Now (Get-Date "2026-07-13 12:00") -LogPath (Join-Path $TestDrive "agent-windrose.log") } | Should -Not -Throw
 
         $stateCall = $script:apiCallsWindrose | Where-Object { $_.Path -eq "/api/agent/state" }
-        $stateCall.Count | Should -Be 1
+        @($stateCall).Count | Should -Be 1
         $stateCall.Body.servers.windrose.players | Should -Be $null
         Should -Invoke Send-KumaPush -Times 1 -ParameterFilter { $PushUrl -eq "https://kuma/push/agent" }
     }
@@ -756,7 +756,7 @@ Describe "Invoke-HephAgentCycle -- rcon_info via log console (repli Valheim)" {
         { Invoke-HephAgentCycle -Cfg $cfg -Now (Get-Date "2026-09-09 17:05") -LogPath (Join-Path $TestDrive "agent-valheim.log") } | Should -Not -Throw
 
         $stateCall = $script:apiCallsValheim | Where-Object { $_.Path -eq "/api/agent/state" }
-        $stateCall.Count | Should -Be 1
+        @($stateCall).Count | Should -Be 1
         $stateCall.Body.servers.valheim.rcon_info | Should -Be $null
         $stateCall.Body.servers.valheim.players | Should -Be $null
         Should -Invoke Send-KumaPush -Times 1 -ParameterFilter { $PushUrl -eq "https://kuma/push/agent" }
