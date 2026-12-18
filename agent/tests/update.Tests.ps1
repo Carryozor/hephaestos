@@ -94,15 +94,55 @@ Describe "Stop-GameServer (generic-graceful)" {
 
         Mock Get-Process { [pscustomobject]@{ Id = 777 } }
         Mock Invoke-Taskkill {}
+        Mock Send-HephCtrlC { $true }
+        Mock Get-HephBatchParentId { $null }
     }
 
-    It "se contente du taskkill gracieux (sans /F) si le process se termine dans les 120s" {
+    It "envoie un Ctrl+C, sans aucun taskkill, si le process se termine dans les 120s" {
         Mock Wait-Process {}
 
         Stop-GameServer -Cfg $script:cfgStop -ServerCfg $script:serverCfg
 
-        Should -Invoke Invoke-Taskkill -Times 1 -ParameterFilter { ($ArgumentList -join ',') -eq "/PID,777" }
-        Should -Invoke Invoke-Taskkill -Times 0 -ParameterFilter { $ArgumentList -contains "/F" }
+        Should -Invoke Send-HephCtrlC -Times 1 -Exactly -ParameterFilter { $ProcessId -eq 777 }
+        Should -Invoke Invoke-Taskkill -Times 0 -Exactly
+        Get-HephStopNote | Should -Be ""
+    }
+
+    It "console inaccessible : repli sur le taskkill sans /F" {
+        Mock Wait-Process {}
+        Mock Send-HephCtrlC { $false }
+
+        Stop-GameServer -Cfg $script:cfgStop -ServerCfg $script:serverCfg
+
+        Should -Invoke Invoke-Taskkill -Times 1 -Exactly -ParameterFilter { ($ArgumentList -join ',') -eq "/PID,777" }
+    }
+
+    It "lance par un .bat : le cmd reste bloque apres le Ctrl+C est ferme (sinon le prochain demarrage est ignore)" {
+        Mock Wait-Process {}
+        Mock Get-HephBatchParentId { 555 }
+        Mock Get-Process { [pscustomobject]@{ Id = 555; ProcessName = "cmd" } } -ParameterFilter { $Id -eq 555 }
+
+        Stop-GameServer -Cfg $script:cfgStop -ServerCfg $script:serverCfg
+
+        Should -Invoke Invoke-Taskkill -Times 1 -Exactly -ParameterFilter { ($ArgumentList -join ',') -eq "/PID,555,/F" }
+    }
+
+    It "aucune valeur ne s'echappe de Stop-GameServer, meme en arret force (sinon le resultat de l'ordre est brouille)" {
+        Mock Wait-Process { throw "timeout" }
+        Mock Get-HephBatchParentId { 555 }
+        Mock Get-Process { [pscustomobject]@{ Id = 555; ProcessName = "cmd" } } -ParameterFilter { $Id -eq 555 }
+
+        @(Stop-GameServer -Cfg $script:cfgStop -ServerCfg $script:serverCfg 3>$null).Count | Should -Be 0
+    }
+
+    It "PID du .bat reutilise par un autre programme : jamais tue" {
+        Mock Wait-Process {}
+        Mock Get-HephBatchParentId { 555 }
+        Mock Get-Process { [pscustomobject]@{ Id = 555; ProcessName = "explorer" } } -ParameterFilter { $Id -eq 555 }
+
+        Stop-GameServer -Cfg $script:cfgStop -ServerCfg $script:serverCfg
+
+        Should -Invoke Invoke-Taskkill -Times 0 -Exactly
     }
 
     It "force le taskkill /F en dernier recours si le process ne se termine pas dans les 120s" {
@@ -110,8 +150,9 @@ Describe "Stop-GameServer (generic-graceful)" {
 
         Stop-GameServer -Cfg $script:cfgStop -ServerCfg $script:serverCfg
 
-        Should -Invoke Invoke-Taskkill -Times 1 -ParameterFilter { ($ArgumentList -join ',') -eq "/PID,777" }
+        Should -Invoke Send-HephCtrlC -Times 1 -Exactly
         Should -Invoke Invoke-Taskkill -Times 1 -ParameterFilter { ($ArgumentList -join ',') -eq "/PID,777,/F" }
+        Get-HephStopNote | Should -Match "arret force"
     }
 
     It "ne fait rien si le process est deja absent (deja arrete)" {
@@ -133,9 +174,48 @@ Describe "Stop-GameServer (generic-graceful)" {
 
         Stop-GameServer -Cfg $script:cfgStop -ServerCfg $script:serverCfg
 
-        Should -Invoke Invoke-Taskkill -Times 1 -ParameterFilter { ($ArgumentList -join ',') -eq "/PID,111" }
-        Should -Invoke Invoke-Taskkill -Times 1 -ParameterFilter { ($ArgumentList -join ',') -eq "/PID,222" }
+        Should -Invoke Send-HephCtrlC -Times 1 -Exactly -ParameterFilter { $ProcessId -eq 111 }
+        Should -Invoke Send-HephCtrlC -Times 1 -Exactly -ParameterFilter { $ProcessId -eq 222 }
         Should -Invoke Write-Warning -Times 1
+    }
+}
+
+Describe "Invoke-Taskkill" {
+    It "ne retourne rien" {
+        if ($env:OS -ne "Windows_NT") { Set-ItResult -Skipped -Because "taskkill.exe n'existe que sous Windows"; return }
+        (Get-Command Invoke-Taskkill).Definition | Should -Not -Match "return"
+    }
+}
+
+Describe "Send-HephCtrlC -- vrai Ctrl+C sous Windows" {
+    It "le process le recoit, peut sauvegarder, et son lanceur .bat est identifie" {
+        if ($env:OS -ne "Windows_NT") { Set-ItResult -Skipped -Because "console Windows requise"; return }
+        $dir = Join-Path $TestDrive "ctrlc"; New-Item -ItemType Directory $dir | Out-Null
+        $exe = Join-Path $dir "faux_serveur.exe"; $result = Join-Path $dir "resultat.txt"; $bat = Join-Path $dir "run.bat"
+        # SetConsoleCtrlHandler(0, false) : une session SSH ou un runner de CI transmet a ses
+        # enfants "ignorer Ctrl+C" ; un jeu lance par le Planificateur n'en herite pas.
+        $source = 'using System; using System.IO; using System.Threading; public class P { [System.Runtime.InteropServices.DllImport("kernel32.dll")] static extern bool SetConsoleCtrlHandler(IntPtr h, bool add); public static void Main(string[] a) { SetConsoleCtrlHandler(IntPtr.Zero, false); var d = new ManualResetEvent(false); Console.CancelKeyPress += (s, e) => { e.Cancel = true; File.WriteAllText(a[0], "SAUVE"); d.Set(); }; File.WriteAllText(a[0], "PRET"); d.WaitOne(40000); } }'
+        Add-Type -TypeDefinition $source -OutputAssembly $exe -OutputType ConsoleApplication
+        Set-Content -LiteralPath $bat -Encoding Ascii -Value "@echo off`r`n`"$exe`" `"$result`""
+        $cmd = Start-Process -FilePath "$env:SystemRoot\System32\cmd.exe" -ArgumentList "/c `"$bat`"" -WindowStyle Hidden -PassThru
+        try {
+            for ($i = 0; $i -lt 40 -and -not (Test-Path $result); $i++) { Start-Sleep -Milliseconds 250 }
+            $game = Get-Process -Name "faux_serveur" | Select-Object -First 1
+            Get-HephBatchParentId -ProcessId $game.Id | Should -Be $cmd.Id
+
+            Send-HephCtrlC -ProcessId $game.Id | Should -BeTrue -Because "l'envoi doit reussir"
+
+            $game.WaitForExit(10000) | Should -BeTrue -Because "le process doit s'arreter seul"
+            Get-Content -LiteralPath $result | Should -Be "SAUVE"
+        } finally {
+            Get-Process -Name "faux_serveur" -ErrorAction SilentlyContinue | ForEach-Object { $_.Kill() }
+            if (-not $cmd.HasExited) { $cmd.Kill() }
+        }
+    }
+
+    It "process sans console accessible : `$false, sans exception" {
+        if ($env:OS -ne "Windows_NT") { Set-ItResult -Skipped -Because "console Windows requise"; return }
+        Send-HephCtrlC -ProcessId 4 | Should -BeFalse
     }
 }
 

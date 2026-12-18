@@ -15,7 +15,8 @@ logger = logging.getLogger(__name__)
 
 ORDER_TYPES = {"update", "restart", "start", "stop", "install_mod", "remove_mod",
                "backup", "restore_save", "install_game", "scan_exe", "setup_server",
-               "list_files", "read_file", "write_file", "update_bepinex_mods"}
+               "list_files", "read_file", "write_file", "update_bepinex_mods",
+               "update_agent"}
 ORDER_STATUSES = {"running", "done", "failed"}
 ORDER_TERMINAL_RETENTION_DAYS = 7
 ORDER_CANCELLED_DETAIL = "annule par l'admin"

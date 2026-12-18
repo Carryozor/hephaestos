@@ -1,0 +1,9 @@
+{
+  "version": "2.5.0",
+  "files": {
+    "hephaestos-agent.ps1": "a2505ffb0fcdd49600468c7e6656c29d2026ec71960c9347b5f700d47ea2ef03",
+    "hephaestos-lib.ps1": "906cd6348469d9f5ffefb76124efd63443cae3564869449c7bb9dbed8be85f10",
+    "hephaestos-update.ps1": "e06cb66689856705bf73e1ea330ad5db39b9444c43c0422ebebdb0d66f3ca1f2",
+    "known-games.json": "43629eed1f60f87c5d2b2977d442b667b5b762195720e08ece5656b099174d25"
+  }
+}

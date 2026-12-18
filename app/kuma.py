@@ -28,6 +28,8 @@ RETRY_SECONDS = 600
 TIMEOUT_SECONDS = 15
 CHECK_INTERVAL_SECONDS = 60
 CHECK_RETRIES = 5
+# Cle memorisee pour le monitor de version de l'agent ("@" : impossible pour un jeu)
+AGENT_KEY = "@agent"
 
 CreateMissing = Callable[[str, str, list[dict]], Awaitable[None]]
 
@@ -92,12 +94,17 @@ async def _sync(app: FastAPI, link: KumaLink) -> None:
         games = {name: cfg for name, cfg in (await app.state.store.registry.all()).items()
                  if cfg.get("status") == "active"}
         known = link.known()
-        missing = [build_monitor(link.cfg, name, games[name]["display_name"])
+        missing = [build_monitor(link.cfg, f"status/{name}", games[name]["display_name"], GAME_HELP)
                    for name in sorted(games.keys() - known)]
+        seen = set(games)
+        if app.state.agent_release is not None:
+            seen.add(AGENT_KEY)
+            if AGENT_KEY not in known:
+                missing.append(build_monitor(link.cfg, "agent", "Agent Windows : version", AGENT_HELP))
         if not missing:
             return
         await link.create_missing(link.cfg.url, link.token_path.read_text().strip(), missing)
-        link.remember(known | games.keys())
+        link.remember(known | seen)
         link.failed_at = None
         logger.info("kuma : supervision en place pour %s", ", ".join(m["name"] for m in missing))
     except Exception as exc:
@@ -108,10 +115,16 @@ async def _sync(app: FastAPI, link: KumaLink) -> None:
                        reason, RETRY_SECONDS // 60)
 
 
-def build_monitor(cfg: KumaSettings, name: str, display_name: str) -> dict:
+GAME_HELP = ("Créé par Hephaestos. Rouge si le jeu est tombé ou si sa mise à jour échoue. "
+             "Éteint depuis Hephaestos = vert.")
+AGENT_HELP = ("Créé par Hephaestos. Rouge si l'agent Windows est en retard : le mettre à jour "
+              "depuis le tableau de bord.")
+
+
+def build_monitor(cfg: KumaSettings, path: str, display_name: str, description: str) -> dict:
     return {
         "type": "json-query", "name": display_name, "active": True, "parent": cfg.parent_id,
-        "url": f"{cfg.probe_base_url}/api/public/status/{name}", "method": "GET",
+        "url": f"{cfg.probe_base_url}/api/public/{path}", "method": "GET",
         "jsonPath": "message", "jsonPathOperator": "contains", "expectedValue": "OK",
         "interval": CHECK_INTERVAL_SECONDS, "retryInterval": CHECK_INTERVAL_SECONDS,
         "maxretries": CHECK_RETRIES, "resendInterval": 0, "timeout": 48, "maxredirects": 10,
@@ -120,8 +133,7 @@ def build_monitor(cfg: KumaSettings, name: str, display_name: str) -> dict:
         "notificationIDList": {str(n): True for n in cfg.notification_ids},
         "conditions": [], "kafkaProducerBrokers": [], "rabbitmqNodes": [],
         "kafkaProducerSaslOptions": {"mechanism": "None"},
-        "description": "Créé par Hephaestos. Rouge si le jeu est tombé ou si sa mise à jour "
-                       "échoue. Éteint depuis Hephaestos = vert.",
+        "description": description,
     }
 
 

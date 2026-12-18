@@ -6,6 +6,7 @@ from pydantic import BaseModel, Field, field_validator
 
 from app import bepinex as bepinex_service
 from app import mods
+from app.agent_release import is_outdated
 from app.auth import require_admin, require_admin_role
 from app.steam_workshop import (
     WorkshopFetchError,
@@ -66,7 +67,7 @@ async def list_servers(request: Request):
         if bepinex_fields:
             entry.update(bepinex_fields)
         servers.append(entry)
-    result = {"servers": servers}
+    result: dict = {"servers": servers}
     if user["role"] == "admin":
         # Jeux installés sur la machine Windows mais absents du registre (rapport-seul
         # de l'agent) : matière de la section « Jeux détectés non gérés » + version
@@ -74,6 +75,9 @@ async def list_servers(request: Request):
         meta = await store.get_agent_meta()
         result["discovered_games"] = meta.get("discovered_games", [])
         result["agent_version"] = meta.get("agent_version")
+        release = request.app.state.agent_release
+        result["agent_update"] = release.version if is_outdated(release, meta.get("agent_version")) else None
+        result["agent_updating"] = any(o["type"] == "update_agent" for o in await store.pending_orders())
     return result
 
 

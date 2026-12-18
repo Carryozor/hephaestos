@@ -7,14 +7,17 @@
 param(
     [string]$ConfigPath = (Join-Path $PSScriptRoot "hephaestos-config.json"),
     [datetime]$Now = (Get-Date),
-    [string]$LogPath = "C:\hephaestos\hephaestos-agent.log"
+    [string]$LogPath = "C:\hephaestos\hephaestos-agent.log",
+    # Charge tout, lit la config, annonce la version et sort : aucun ordre, aucun appel reseau.
+    [switch]$SelfTest
 )
 
 . (Join-Path $PSScriptRoot "hephaestos-lib.ps1")
+. (Join-Path $PSScriptRoot "hephaestos-update.ps1")
 
 # Version rapportee dans le POST /api/agent/state (agent_version) -- a incrementer a
 # chaque changement de contrat/comportement observable par le backend.
-$script:HephAgentVersion = "2.4.0"
+$script:HephAgentVersion = "2.5.0"
 
 function Write-HephLog {
     <#
@@ -846,7 +849,7 @@ function Invoke-HephAgentCycle {
         # Ordres de deploiement : auto-porteurs (tout le contexte dans le payload),
         # traites AVANT le lookup Cfg.servers -- un serveur en installing/awaiting_setup
         # n'est pas encore dans la config poussee (seuls les "active" le sont).
-        $deployTypes = @("install_game", "scan_exe", "setup_server")
+        $deployTypes = @("install_game", "scan_exe", "setup_server", "update_agent")
         if ($order.type -in $deployTypes) {
             try {
                 $proceed = Enter-HephOrder -Cfg $Cfg -Order $order -JournalPath $journalPath -LogPath $LogPath
@@ -857,6 +860,10 @@ function Invoke-HephAgentCycle {
                             "install_game" { $result = Invoke-InstallGame -Cfg $Cfg -AppId ([int]$order.appid) }
                             "scan_exe"     { $result = Invoke-ScanExe -Cfg $Cfg -AppId ([int]$order.appid) }
                             "setup_server" { $result = Invoke-SetupServer -Cfg $Cfg -Order $order }
+                            "update_agent" {
+                                $result = Update-HephAgent -Cfg $Cfg -InstallDir $PSScriptRoot -ConfigPath $ConfigPath `
+                                    -CurrentVersion $script:HephAgentVersion
+                            }
                         }
                     } catch {
                         $result = [pscustomobject]@{ ok = $false; detail = "exception: $($_.Exception.Message)" }
@@ -900,7 +907,7 @@ function Invoke-HephAgentCycle {
                         }
                         "stop" {
                             Stop-GameServer -Cfg $Cfg -ServerCfg $serverCfg -Reason "Arret" @lockArgs
-                            $result = [pscustomobject]@{ ok = $true; detail = "arret effectue" }
+                            $result = [pscustomobject]@{ ok = $true; detail = "arret effectue$(Get-HephStopNote)" }
                         }
                         "install_mod" {
                             Install-WorkshopMod -Cfg $Cfg -ServerCfg $serverCfg -WorkshopId $order.workshop_id
@@ -1123,6 +1130,10 @@ function Invoke-HephAgentCycleLocked {
 
 if ($MyInvocation.InvocationName -ne ".") {
     $cfg = Get-HephConfig -Path $ConfigPath
+    if ($SelfTest) {
+        Write-Output "SELFTEST OK $($script:HephAgentVersion)"
+        exit 0
+    }
     $lockPath = Join-Path $PSScriptRoot "hephaestos-agent.lock"
     # Fenetre de long-poll (activation reactive), configurable via ssc-config.json
     # (long_poll_window_seconds / long_poll_wait_seconds) sans re-deployer le script ;

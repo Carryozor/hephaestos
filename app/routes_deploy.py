@@ -15,6 +15,7 @@ import re
 from fastapi import APIRouter, Depends, HTTPException, Request
 from pydantic import BaseModel, Field, field_validator
 
+from app.agent_release import version_tuple
 from app.auth import require_admin_role
 from app.known_servers import search_known
 from app.routes_admin import RconUpdate, check_save_dir, check_token
@@ -24,13 +25,6 @@ router = APIRouter(prefix="/api/deploy", dependencies=[Depends(require_admin_rol
 
 AGENT_MIN_VERSION = (2, 1, 0)
 SLUG_PATTERN = r"^[a-z0-9-]{1,32}$"
-
-
-def version_tuple(raw: str) -> tuple[int, ...] | None:
-    """"2.1.0" -> (2, 1, 0) ; None si le format ne ressemble pas à une version."""
-    if not re.fullmatch(r"\d+(\.\d+){0,3}", raw or ""):
-        return None
-    return tuple(int(p) for p in raw.split("."))
 
 
 async def _require_capable_agent(request: Request) -> None:

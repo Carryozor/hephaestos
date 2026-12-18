@@ -1,6 +1,6 @@
 Set-StrictMode -Version Latest
 
-# Durcissement de l'agent (v2.4.0) : P1 (report de statut borne), P2 (journal
+# Durcissement de l'agent (v2.5.0) : P1 (report de statut borne), P2 (journal
 # d'idempotence des ordres), P11 (version), P12 (verrou rafraichi cote cycle).
 
 BeforeAll {
@@ -68,8 +68,8 @@ BeforeAll {
 }
 
 Describe "P11 -- version de l'agent" {
-    It "annonce 2.4.0 et tient dans les 20 caracteres acceptes par le backend" {
-        $script:HephAgentVersion | Should -Be "2.4.0"
+    It "annonce 2.5.0 et tient dans les 20 caracteres acceptes par le backend" {
+        $script:HephAgentVersion | Should -Be "2.5.0"
         $script:HephAgentVersion.Length | Should -BeLessOrEqual 20
     }
 }

@@ -45,7 +45,7 @@ def load_settings() -> Settings:
     return Settings(agent_token=agent_token, data_dir=data_dir, servers=servers,
                     bepinex_mods=bepinex_mods, steam_api_key=steam_api_key,
                     alert_webhook=os.environ.get("HEPHAESTOS_ALERT_WEBHOOK"),
-                    kuma=kuma_settings)
+                    kuma=kuma_settings, agent_dir=Path(__file__).parent / "agent")
 
 
 if __name__ == "__main__":

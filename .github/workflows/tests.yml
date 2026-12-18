@@ -1,0 +1,50 @@
+name: tests
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: tests-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  backend:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: pip
+          cache-dependency-path: requirements*.txt
+      - run: pip install -r requirements-dev.txt
+      - run: python -m pytest -q
+      - run: ruff check app tests
+      - run: mypy
+      - name: rendu de l'interface
+        run: for f in tests/js/*.js; do node "$f"; done
+
+  # L'agent tourne sous Windows PowerShell 5.1 : le tester ailleurs a deja laisse passer
+  # des incompatibilites. "shell: powershell" = 5.1 (et non pwsh).
+  agent:
+    runs-on: windows-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - name: Pester sous Windows PowerShell 5.1
+        shell: powershell
+        run: |
+          if ($PSVersionTable.PSVersion.Major -ne 5) { throw "PowerShell 5.1 attendu" }
+          Install-Module Pester -RequiredVersion 5.7.1 -Force -SkipPublisherCheck -Scope CurrentUser
+          Import-Module Pester -RequiredVersion 5.7.1
+          $config = New-PesterConfiguration
+          $config.Run.Path = "agent/tests"
+          $config.Run.Throw = $true
+          $config.Output.Verbosity = "Normal"
+          Invoke-Pester -Configuration $config

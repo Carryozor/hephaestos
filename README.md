@@ -84,7 +84,7 @@ Portes de qualité (voir `check.sh`) : **ruff** (lint) + **mypy** (typage). L'ag
 |---|---|
 | API + UI (FastAPI) | `app/` |
 | État persistant | `data/state.json` (un seul fichier JSON, écriture atomique + fsync) |
-| Agent Windows | `agent/hephaestos-agent.ps1` + `agent/hephaestos-lib.ps1` |
+| Agent Windows | `agent/hephaestos-agent.ps1` + `hephaestos-lib.ps1` + `hephaestos-update.ps1` |
 | Déploiement | `deploy/` (Dockerfile, compose, entrypoint) |
 
 Le backend est **mono-process** par conception (caches et verrou d'état en mémoire) : ne pas lancer avec `workers=N` sans refonte.

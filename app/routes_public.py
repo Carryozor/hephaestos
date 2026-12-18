@@ -8,6 +8,7 @@ from datetime import UTC, datetime, timedelta
 from fastapi import APIRouter, HTTPException, Request
 from fastapi.responses import JSONResponse
 
+from app.agent_release import is_outdated
 from app.freshness import STATE_STALE_SECONDS, is_state_fresh, is_voluntarily_stopped
 from app.storage import ORDER_CANCELLED_DETAIL
 
@@ -36,6 +37,21 @@ async def public_health(request: Request, name: str):
     if not state.get("process_up"):
         return _unhealthy("process serveur down")
     return {"ok": True, "last_seen": state["last_seen"]}
+
+
+@router.get("/agent")
+async def public_agent(request: Request) -> dict:
+    """Agent Windows en retard sur la release embarquee = erreur : il est deja reste deux
+    mois sur une ancienne version sans que rien ne le montre. Agent muet : autres sondes."""
+    release = request.app.state.agent_release
+    seen = (await request.app.state.store.get_agent_meta()).get("agent_version")
+    if not seen:
+        return {"message": "ERREUR - aucun agent Windows vu"}
+    if release is None:
+        return {"message": f"OK - agent {seen} (pas de version de référence)"}
+    if is_outdated(release, seen):
+        return {"message": f"ERREUR - agent {seen}, version {release.version} à installer"}
+    return {"message": f"OK - agent {seen} à jour"}
 
 
 @router.get("/status/{name}")

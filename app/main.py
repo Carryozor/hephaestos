@@ -9,10 +9,12 @@ from fastapi.staticfiles import StaticFiles
 
 from app import (
     __version__,
+    agent_release,
     kuma,
     metrics,
     routes_admin,
     routes_agent,
+    routes_agent_update,
     routes_auth,
     routes_bepinex,
     routes_deploy,
@@ -57,12 +59,14 @@ def create_app(settings: Settings, http_client: httpx.AsyncClient | None = None)
     app.state.store.bepinex.seed_missing(settings.bepinex_mods)
     app.state.http_client = http_client or httpx.AsyncClient()
     app.state.steam = SteamBuildIds(app.state.http_client)
+    app.state.agent_release = agent_release.load(settings.agent_dir)
     kuma.setup(app, settings.kuma, settings.data_dir)
     app.include_router(routes_admin.router)
     app.include_router(routes_deploy.router)
     app.include_router(routes_files.router)
     app.include_router(routes_bepinex.router)
     app.include_router(routes_agent.router)
+    app.include_router(routes_agent_update.router)
     app.include_router(routes_auth.router)
     app.include_router(routes_users.router)
     app.include_router(routes_setup.router)

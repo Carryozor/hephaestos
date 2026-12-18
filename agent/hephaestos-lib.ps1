@@ -1569,7 +1569,8 @@ function Restore-GameSave {
         Restaure un backup zip : validation du zip -> stop serveur -> copie de surete de la
         save actuelle (pre-restore) -> extraction dans un dossier temporaire voisin ->
         echange (ancienne save mise de cote, nouvelle en place, ancienne supprimee
-        seulement apres succes) -> start. Retourne un detail lisible pour l'ordre.
+        seulement apres succes) -> start SI le jeu tournait avant (un jeu eteint le reste).
+        Retourne un detail lisible pour l'ordre.
     .NOTES
         Le nom du backup vient d'un ordre reseau : valide STRICTEMENT (pas de separateur
         de chemin -- anti-traversal) et doit exister dans le dossier de backups du
@@ -1613,6 +1614,7 @@ function Restore-GameSave {
     # Validation du zip AVANT d'arreter le serveur ou d'ecrire quoi que ce soit.
     Assert-HephZipSafe -ZipPath $backupPath
 
+    $wasRunning = [bool](Get-Process -Name $ServerCfg.process -ErrorAction SilentlyContinue)
     $stopArgs = @{}
     if ($LockPath) { $stopArgs.LockPath = $LockPath }
     Stop-GameServer -Cfg $Cfg -ServerCfg $ServerCfg -Reason "Restauration" @stopArgs
@@ -1672,7 +1674,7 @@ function Restore-GameSave {
         Remove-Item -LiteralPath $tmpDir -Recurse -Force -ErrorAction SilentlyContinue
         # Save d'origine en place : on relance le serveur arrete par nos soins (best-effort).
         # Jamais de relance sans save en place (un start creerait un monde vierge).
-        if (Test-Path -LiteralPath $saveDir) {
+        if ($wasRunning -and (Test-Path -LiteralPath $saveDir)) {
             try {
                 Start-GameServer -ServerCfg $ServerCfg
             } catch {
@@ -1692,6 +1694,9 @@ function Restore-GameSave {
         }
     }
 
+    if (-not $wasRunning) {
+        return "restauration de ${BackupFile} effectuee${safetyNote}, jeu laisse eteint"
+    }
     Start-GameServer -ServerCfg $ServerCfg
 
     return "restauration de ${BackupFile} effectuee${safetyNote}"
@@ -1874,8 +1879,9 @@ function Invoke-Taskkill {
         [string[]]$ArgumentList
     )
 
+    # Aucune valeur de retour : un entier non capture polluerait la sortie de Stop-GameServer,
+    # donc le resultat de Update/Restart/Restore. L'effet se verifie sur le process.
     & taskkill.exe @ArgumentList | Out-Null
-    return $LASTEXITCODE
 }
 
 function Start-HephSleepWithLock {
@@ -1915,13 +1921,86 @@ function Start-HephSleepWithLock {
     }
 }
 
+function Send-HephCtrlC {
+    <#
+    .SYNOPSIS
+        Envoie un vrai Ctrl+C a la console d'un process. Retourne $true si l'envoi a reussi.
+    .NOTES
+        taskkill sans /F ne fait rien sur un serveur de jeu en mode console (aucune fenetre) :
+        Valheim restait sourd 120 s puis etait tue SANS sauvegarder (constate le 18/12/2026,
+        jusqu'a 30 min de jeu perdues). Fait dans un process separe : s'attacher a une autre
+        console oblige a quitter la sienne, ce que l'agent ne doit pas subir.
+    #>
+    param(
+        [Parameter(Mandatory)]
+        [int]$ProcessId
+    )
+
+    $code = @"
+Add-Type -Namespace Heph -Name ConsoleCtrl -MemberDefinition '
+[DllImport("kernel32.dll")] public static extern bool AttachConsole(uint pid);
+[DllImport("kernel32.dll")] public static extern bool FreeConsole();
+[DllImport("kernel32.dll")] public static extern bool SetConsoleCtrlHandler(System.IntPtr handler, bool add);
+[DllImport("kernel32.dll")] public static extern bool GenerateConsoleCtrlEvent(uint evt, uint group);'
+[void][Heph.ConsoleCtrl]::FreeConsole()
+if (-not [Heph.ConsoleCtrl]::AttachConsole(${ProcessId})) { exit 2 }
+[void][Heph.ConsoleCtrl]::SetConsoleCtrlHandler([IntPtr]::Zero, `$true)
+`$sent = [Heph.ConsoleCtrl]::GenerateConsoleCtrlEvent(0, 0)
+Start-Sleep -Milliseconds 500
+if (`$sent) { exit 0 } else { exit 3 }
+"@
+    try {
+        $encoded = [Convert]::ToBase64String([System.Text.Encoding]::Unicode.GetBytes($code))
+        & powershell.exe -NoProfile -NonInteractive -EncodedCommand $encoded 2>&1 | Out-Null
+        return ($LASTEXITCODE -eq 0)
+    } catch {
+        return $false
+    }
+}
+
+function Get-HephBatchParentId {
+    <#
+    .SYNOPSIS
+        PID du "cmd.exe /c xxx.bat" qui a lance un process, ou $null.
+    .NOTES
+        Apres un Ctrl+C, ce cmd reste bloque sur "Terminer le programme de commandes (O/N) ?" :
+        la tache planifiee reste "Running" et le demarrage suivant est ignore en silence.
+    #>
+    param(
+        [Parameter(Mandatory)]
+        [int]$ProcessId
+    )
+
+    try {
+        $child = Get-CimInstance -ClassName Win32_Process -Filter "ProcessId = ${ProcessId}" -ErrorAction Stop
+        if (-not $child) { return $null }
+        $parent = Get-CimInstance -ClassName Win32_Process -Filter "ProcessId = $($child.ParentProcessId)" -ErrorAction Stop
+        if ($parent -and $parent.Name -eq "cmd.exe" -and $parent.CommandLine -match '(?i)/c\s.*\.(bat|cmd)') {
+            return [int]$parent.ProcessId
+        }
+    } catch { }
+    return $null
+}
+
+$script:HephStopForced = $false
+
+function Get-HephStopNote {
+    <#
+    .SYNOPSIS
+        Mention a ajouter au detail de l'ordre si le dernier arret a du etre force.
+    #>
+    if ($script:HephStopForced) { return " (ATTENTION arret force : derniere sauvegarde du jeu non garantie)" }
+    return ""
+}
+
 function Stop-GameServer {
     <#
     .SYNOPSIS
         Arrete le serveur de jeu via l'adaptateur declare dans ServerCfg.stop_adapter.
     .NOTES
         "palworld-rcon" : sequence RCON Broadcast -> 60s -> Save -> 10s -> Shutdown 10.
-        "generic-graceful" : taskkill SANS /F (laisse le process sauvegarder, ex. Valheim),
+        "generic-graceful" : Ctrl+C dans la console du jeu, qui sauvegarde puis quitte (repli :
+        taskkill SANS /F si la console est inaccessible),
         attente 120s max via Wait-Process, puis /F en dernier recours (avec avertissement).
         "generic-force" : taskkill /F direct, sans tentative gracieuse ni attente de 120s --
         reserve aux jeux dont l'arret gracieux echoue systematiquement et immediatement (ex.
@@ -1943,6 +2022,8 @@ function Stop-GameServer {
         # Start-HephSleepWithLock) ; optionnel, absent = Start-Sleep simple.
         [string]$LockPath = $null
     )
+
+    $script:HephStopForced = $false
 
     # Defense en profondeur : "process" vient de la config backend et part dans
     # Get-Process -Name (jokers) puis taskkill -- "*" viserait tous les process.
@@ -2012,6 +2093,7 @@ function Stop-GameServer {
             $stillAlive = @(Get-Process -Name $ServerCfg.process -ErrorAction SilentlyContinue | Where-Object { $_ })
             if ($stillAlive.Count -gt 0) {
                 Write-Warning "Stop-GameServer: [$($ServerCfg.name)] process encore actif apres 120s, forcage taskkill /F"
+                $script:HephStopForced = $true
                 foreach ($survivor in $stillAlive) {
                     Invoke-Taskkill -ArgumentList @("/PID", "$($survivor.Id)", "/F")
                 }
@@ -2033,8 +2115,11 @@ function Stop-GameServer {
                 Write-Warning "Stop-GameServer: [$($ServerCfg.name)] $($procs.Count) instances detectees simultanement -- arret de toutes"
             }
 
+            $batchParents = @($procs | ForEach-Object { Get-HephBatchParentId -ProcessId $_.Id } | Where-Object { $_ })
             foreach ($proc in $procs) {
-                Invoke-Taskkill -ArgumentList @("/PID", "$($proc.Id)")
+                if (-not (Send-HephCtrlC -ProcessId $proc.Id)) {
+                    Invoke-Taskkill -ArgumentList @("/PID", "$($proc.Id)") | Out-Null
+                }
             }
 
             $exitedGracefully = $true
@@ -2048,10 +2133,17 @@ function Stop-GameServer {
 
             if (-not $exitedGracefully) {
                 Write-Warning "Stop-GameServer: [$($ServerCfg.name)] arret gracieux non confirme apres 120s pour au moins une instance, forcage taskkill /F"
+                $script:HephStopForced = $true
                 foreach ($proc in $procs) {
                     if ((Get-Process -Id $proc.Id -ErrorAction SilentlyContinue)) {
                         Invoke-Taskkill -ArgumentList @("/PID", "$($proc.Id)", "/F")
                     }
+                }
+            }
+
+            foreach ($parentId in $batchParents) {
+                if (Get-Process -Id $parentId -ErrorAction SilentlyContinue | Where-Object { $_.ProcessName -eq "cmd" }) {
+                    Invoke-Taskkill -ArgumentList @("/PID", "${parentId}", "/F") | Out-Null
                 }
             }
         }
@@ -2133,6 +2225,7 @@ function Stop-GameServer {
             }
             if (-not $exitedGracefully) {
                 Write-Warning "Stop-GameServer: [$($ServerCfg.name)] arret rcon-generic non confirme apres 120s, forcage taskkill /F"
+                $script:HephStopForced = $true
                 foreach ($proc in $procs) {
                     Invoke-Taskkill -ArgumentList @("/PID", "$($proc.Id)", "/F")
                 }
@@ -2300,7 +2393,7 @@ function Update-GameServer {
 
     return [pscustomobject]@{
         ok     = $true
-        detail = "mise a jour reussie : ${buildBefore} -> ${buildAfter}${backupNote}"
+        detail = "mise a jour reussie : ${buildBefore} -> ${buildAfter}${backupNote}$(Get-HephStopNote)"
     }
 }
 
@@ -2337,7 +2430,7 @@ function Restart-GameServer {
     }
 
     Start-GameServer -ServerCfg $ServerCfg
-    return $backupNote
+    return "${backupNote}$(Get-HephStopNote)"
 }
 
 # --- Mods BepInEx (Valheim, pas de Steam Workshop) : telechargement direct

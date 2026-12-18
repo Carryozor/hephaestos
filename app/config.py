@@ -19,3 +19,4 @@ class Settings:
     steam_api_key: str | None = None
     alert_webhook: str | None = None  # webhook Discord-compatible notifie sur ordre failed
     kuma: KumaSettings | None = None  # liaison Uptime Kuma (cf. app/kuma.py)
+    agent_dir: Path | None = None  # release signee de l'agent (cf. app/agent_release.py)

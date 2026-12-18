@@ -12,3 +12,5 @@ node_modules/
 deploy/.env
 deploy/data/
 data/
+*.key
+*.pem

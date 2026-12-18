@@ -8,6 +8,8 @@ const modalConfirm = document.getElementById("modalConfirm");
 let latestServers = [];
 let discoveredGames = [];
 let agentVersion = null;
+let agentUpdate = null;      // version disponible, null = a jour
+let agentUpdating = false;
 let modalResolve = null;
 // Panneaux ouverts par l'utilisateur (players-detail dans la grille) : la grille
 // entiere est reconstruite depuis zero a chaque poll (toutes les 10s), ce qui fermait
@@ -234,6 +236,7 @@ function renderAnnunciators(servers) {
     setLamp("annAgentLamp", deltaSeconds < 180 ? "ok" : "warn");
     setAnnValue("annAgentValue", `vu ${relativeTime(new Date(mostRecent).toISOString())}`);
   }
+  renderAgentUpdateButton();
 
   // Serveurs en ligne : x/y, en excluant les serveurs en cours de deploiement (pas encore
   // de process a superviser). Ajoute le total de joueurs connectes quand au moins un
@@ -276,6 +279,26 @@ function renderAnnunciators(servers) {
     setLamp("annModsLamp", "warn");
     setAnnValue("annModsValue", `${modsCount} maj dispo`);
   }
+}
+
+function renderAgentUpdateButton() {
+  const btn = document.getElementById("agentUpdateBtn");
+  if (!btn) return;
+  btn.style.display = agentUpdate ? "" : "none";
+  btn.disabled = agentUpdating;
+  btn.textContent = agentUpdating ? "Mise à jour de l'agent…" : `Mettre à jour l'agent (${agentVersion} → ${agentUpdate})`;
+}
+
+async function updateAgent() {
+  const confirmed = await confirmDialog(
+    `Mettre à jour l'agent Windows vers la version ${agentUpdate} ? Les jeux ne sont pas arrêtés.`);
+  if (!confirmed) return;
+  try {
+    const res = await apiCall("/api/agent-update", { method: "POST" });
+    if (res.ok) showError("");
+    else showError((await res.json().catch(() => ({}))).detail || `Erreur mise à jour de l'agent (${res.status}).`);
+    await fetchServers();
+  } catch (e) { showError(String(e.message || e)); }
 }
 
 function buildActionButtons(s) {
@@ -1907,6 +1930,8 @@ async function fetchServers() {
     latestServers = data.servers;
     discoveredGames = data.discovered_games || [];
     agentVersion = data.agent_version || null;
+    agentUpdate = data.agent_update || null;
+    agentUpdating = !!data.agent_updating;
     renderGrid();
   } catch (e) {
     if (!isStale()) showError(String(e.message || e));
@@ -1930,7 +1955,7 @@ async function backupNow(name) {
 
 async function restoreSave(name, file) {
   const confirmed = await confirmDialog(
-    `⚠️ Restaurer « ${file} » sur ${name} ? La sauvegarde ACTUELLE sera remplacée (copie de sûreté prise avant), et le serveur sera arrêté puis redémarré.`);
+    `⚠️ Restaurer « ${file} » sur ${name} ? La sauvegarde ACTUELLE sera remplacée (copie de sûreté prise avant). Si le serveur tourne, il sera arrêté puis redémarré.`);
   if (!confirmed) return;
   try {
     const res = await apiCall(`/api/servers/${name}/saves/restore`, {

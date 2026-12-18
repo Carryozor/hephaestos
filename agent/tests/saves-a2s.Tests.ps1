@@ -143,8 +143,9 @@ Describe "Restore-GameSave" {
         $script:root = Join-Path $TestDrive "steam-r-$(Get-Random)"
         $script:saveDir = New-TestSteamRoot -Root $script:root
         $script:cfg = [pscustomobject]@{ steamcmd_root = $script:root }
-        $script:srv = [pscustomobject]@{ name = "palworld"; appid = 2394010; save_dir = "Pal\Saved\SaveGames" }
+        $script:srv = [pscustomobject]@{ name = "palworld"; appid = 2394010; save_dir = "Pal\Saved\SaveGames"; process = "palworld-test" }
         Mock Stop-GameServer { }
+        Mock Get-Process { [pscustomobject]@{ Id = 999 } }
         Mock Start-GameServer { }
     }
 
@@ -164,6 +165,26 @@ Describe "Restore-GameSave" {
         $preRestore = @(Get-GameSaveBackups -Cfg $script:cfg -ServerCfg $script:srv) |
             Where-Object { $_.file -like "*pre-restore*" }
         $preRestore | Should -Not -BeNullOrEmpty
+    }
+
+    It "jeu eteint avant la restauration : il le reste" {
+        $backup = Backup-GameSave -Cfg $script:cfg -ServerCfg $script:srv -Kind "manual"
+        Mock Get-Process { $null }
+
+        $detail = Restore-GameSave -Cfg $script:cfg -ServerCfg $script:srv -BackupFile $backup
+
+        $detail | Should -Match "jeu laisse eteint"
+        Should -Invoke Start-GameServer -Times 0 -Exactly
+    }
+
+    It "jeu eteint et restauration en echec : il n'est pas relance non plus" {
+        $backup = Backup-GameSave -Cfg $script:cfg -ServerCfg $script:srv -Kind "manual"
+        Mock Get-Process { $null }
+        Mock Backup-GameSave { throw "disque plein" }
+
+        { Restore-GameSave -Cfg $script:cfg -ServerCfg $script:srv -BackupFile $backup } | Should -Throw "*disque plein*"
+
+        Should -Invoke Start-GameServer -Times 0 -Exactly
     }
 
     It "refuse un nom de backup avec traversal ou format invalide" {
@@ -240,8 +261,9 @@ Describe "Restore-GameSave -- echec de relance consigne (T2.6)" {
         $script:root = Join-Path $TestDrive "steam-t26-$(Get-Random)"
         $script:saveDir = New-TestSteamRoot -Root $script:root
         $script:cfg = [pscustomobject]@{ steamcmd_root = $script:root }
-        $script:srv = [pscustomobject]@{ name = "palworld"; appid = 2394010; save_dir = "Pal\Saved\SaveGames" }
+        $script:srv = [pscustomobject]@{ name = "palworld"; appid = 2394010; save_dir = "Pal\Saved\SaveGames"; process = "palworld-test" }
         Mock Stop-GameServer { }
+        Mock Get-Process { [pscustomobject]@{ Id = 999 } }
     }
 
     It "restauration en echec ET relance en echec : le message final contient les deux causes, Write-Warning emis" {
@@ -277,9 +299,10 @@ Describe "Restore-GameSave -- durcissement (P5)" {
         $script:root = Join-Path $TestDrive "steam-p5-$(Get-Random)"
         $script:saveDir = New-TestSteamRoot -Root $script:root
         $script:cfg = [pscustomobject]@{ steamcmd_root = $script:root }
-        $script:srv = [pscustomobject]@{ name = "palworld"; appid = 2394010; save_dir = "Pal\Saved\SaveGames" }
+        $script:srv = [pscustomobject]@{ name = "palworld"; appid = 2394010; save_dir = "Pal\Saved\SaveGames"; process = "palworld-test" }
         $script:backupDir = Get-SaveBackupDir -Cfg $script:cfg -ServerCfg $script:srv
         Mock Stop-GameServer { }
+        Mock Get-Process { [pscustomobject]@{ Id = 999 } }
         Mock Start-GameServer { }
 
         # Fabrique un zip aux entrees arbitraires (noms hostiles inclus) directement dans le dossier de backups.

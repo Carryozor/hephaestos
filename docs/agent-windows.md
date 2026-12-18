@@ -15,6 +15,7 @@ Créez le dossier `C:\hephaestos\` et copiez-y, depuis le dossier `agent/` du d�
 
 - `hephaestos-agent.ps1`
 - `hephaestos-lib.ps1`
+- `hephaestos-update.ps1`
 - `known-games.json`
 
 ```powershell
@@ -94,7 +95,11 @@ L'agent **crée lui-même** la tâche planifiée de démarrage de chaque jeu (d�
 
 ## 7. Mise à jour de l'agent
 
-Recopiez `hephaestos-agent.ps1` et `hephaestos-lib.ps1` dans `C:\hephaestos\`. Le numéro `agent_version` remonté au backend confirme la version en place.
+**Depuis l'agent 2.5.0** : bouton « Mettre à jour l'agent » du tableau de bord (administrateurs), affiché quand l'image du backend contient une version plus récente. L'agent vérifie la signature et les empreintes, essaie la nouvelle version à part, garde l'ancienne dans `agent-backup-<version>\`, puis remplace ses fichiers. Les jeux ne sont pas arrêtés.
+
+**Agent plus ancien, ou retour arrière** : recopiez à la main `hephaestos-agent.ps1`, `hephaestos-lib.ps1`, `hephaestos-update.ps1` et `known-games.json`. Le numéro `agent_version` remonté au backend confirme la version en place.
+
+**Signature** : la clé privée du mainteneur n'est ni dans le dépôt, ni dans l'image. Après toute modification de l'agent, incrémentez `HephAgentVersion` puis lancez `HEPHAESTOS_SIGNING_KEY=... deploy/sign-agent.sh`. Si vous maintenez un fork, remplacez la clé publique dans `hephaestos-update.ps1` par la vôtre.
 
 ## 8. Rétention des sauvegardes et journal des ordres
 

@@ -167,6 +167,14 @@ async def get_orders(request: Request, wait: int = 0):
     return {"orders": orders, "config": config}
 
 
+@router.get("/release")
+async def get_release(request: Request) -> dict:
+    release = request.app.state.agent_release
+    if release is None:
+        raise HTTPException(404, "aucune release de l'agent")
+    return release.payload
+
+
 @router.post("/orders/{order_id}")
 async def report_order(request: Request, order_id: str, result: OrderResult):
     store = request.app.state.store
