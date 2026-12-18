@@ -460,7 +460,7 @@ Describe "Invoke-HephAgentCycle -- rapport d'etat enrichi et config backend (v2.
         Invoke-HephAgentCycle -Cfg $script:cfgCycle -ConfigPath $script:configPathCycle -Now (Get-Date "2026-07-18 12:00") -LogPath (Join-Path $TestDrive "cycle-enrichi.log")
 
         $stateCall = $script:apiCallsCycle | Where-Object { $_.Path -eq "/api/agent/state" } | Select-Object -First 1
-        $stateCall.Body.agent_version | Should -Be "2.5.0"
+        $stateCall.Body.agent_version | Should -Be "2.5.1"
         @($stateCall.Body.config_servers).Count | Should -Be 1
         $stateCall.Body.config_servers[0].name | Should -Be "palworld"
     }

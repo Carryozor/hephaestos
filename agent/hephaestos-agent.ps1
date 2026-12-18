@@ -17,7 +17,7 @@ param(
 
 # Version rapportee dans le POST /api/agent/state (agent_version) -- a incrementer a
 # chaque changement de contrat/comportement observable par le backend.
-$script:HephAgentVersion = "2.5.0"
+$script:HephAgentVersion = "2.5.1"
 
 function Write-HephLog {
     <#

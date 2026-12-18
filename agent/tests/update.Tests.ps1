@@ -120,7 +120,7 @@ Describe "Stop-GameServer (generic-graceful)" {
     It "lance par un .bat : le cmd reste bloque apres le Ctrl+C est ferme (sinon le prochain demarrage est ignore)" {
         Mock Wait-Process {}
         Mock Get-HephBatchParentId { 555 }
-        Mock Get-Process { [pscustomobject]@{ Id = 555; ProcessName = "cmd" } } -ParameterFilter { $Id -eq 555 }
+        Mock Get-Process { [pscustomobject]@{ Id = 555; ProcessName = "cmd"; StartTime = (Get-Date).AddHours(-1) } } -ParameterFilter { $Id -eq 555 }
 
         Stop-GameServer -Cfg $script:cfgStop -ServerCfg $script:serverCfg
 
@@ -130,9 +130,19 @@ Describe "Stop-GameServer (generic-graceful)" {
     It "aucune valeur ne s'echappe de Stop-GameServer, meme en arret force (sinon le resultat de l'ordre est brouille)" {
         Mock Wait-Process { throw "timeout" }
         Mock Get-HephBatchParentId { 555 }
-        Mock Get-Process { [pscustomobject]@{ Id = 555; ProcessName = "cmd" } } -ParameterFilter { $Id -eq 555 }
+        Mock Get-Process { [pscustomobject]@{ Id = 555; ProcessName = "cmd"; StartTime = (Get-Date).AddHours(-1) } } -ParameterFilter { $Id -eq 555 }
 
         @(Stop-GameServer -Cfg $script:cfgStop -ServerCfg $script:serverCfg 3>$null).Count | Should -Be 0
+    }
+
+    It "PID du .bat reutilise par un cmd ouvert entre-temps : jamais tue" {
+        Mock Wait-Process {}
+        Mock Get-HephBatchParentId { 555 }
+        Mock Get-Process { [pscustomobject]@{ Id = 555; ProcessName = "cmd"; StartTime = (Get-Date).AddSeconds(5) } } -ParameterFilter { $Id -eq 555 }
+
+        Stop-GameServer -Cfg $script:cfgStop -ServerCfg $script:serverCfg
+
+        Should -Invoke Invoke-Taskkill -Times 0 -Exactly
     }
 
     It "PID du .bat reutilise par un autre programme : jamais tue" {

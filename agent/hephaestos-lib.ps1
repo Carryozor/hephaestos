@@ -2115,6 +2115,7 @@ function Stop-GameServer {
                 Write-Warning "Stop-GameServer: [$($ServerCfg.name)] $($procs.Count) instances detectees simultanement -- arret de toutes"
             }
 
+            $stopStartedAt = Get-Date
             $batchParents = @($procs | ForEach-Object { Get-HephBatchParentId -ProcessId $_.Id } | Where-Object { $_ })
             foreach ($proc in $procs) {
                 if (-not (Send-HephCtrlC -ProcessId $proc.Id)) {
@@ -2142,7 +2143,9 @@ function Stop-GameServer {
             }
 
             foreach ($parentId in $batchParents) {
-                if (Get-Process -Id $parentId -ErrorAction SilentlyContinue | Where-Object { $_.ProcessName -eq "cmd" }) {
+                if (Get-Process -Id $parentId -ErrorAction SilentlyContinue | Where-Object {
+                        # Demarre apres le debut de l'arret = PID reattribue a un autre cmd
+                        $_.ProcessName -eq "cmd" -and $_.StartTime -lt $stopStartedAt }) {
                     Invoke-Taskkill -ArgumentList @("/PID", "${parentId}", "/F") | Out-Null
                 }
             }
